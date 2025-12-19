@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TREND PRO AI - BIG/SMALL</title>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;700&display=swap" rel="stylesheet">
+  <style>
+    :root { --neon: #00ffea; --bg: #0a0a0a; --card: #151515; }
+    body { font-family: 'Outfit', sans-serif; background: var(--bg); color: #fff; margin: 0; padding: 15px; display: flex; flex-direction: column; align-items: center; }
+    
+    .status-bar { width: 100%; max-width: 400px; display: flex; justify-content: space-between; font-size: 12px; color: var(--neon); margin-bottom: 10px; opacity: 0.8; }
+    
+    .main-card { width: 100%; max-width: 400px; background: var(--card); border: 2px solid var(--neon); border-radius: 20px; padding: 20px; box-shadow: 0 0 30px rgba(0, 255, 234, 0.1); text-align: center; }
+    
+    .prediction-title { font-size: 14px; text-transform: uppercase; letter-spacing: 2px; margin-bottom: 5px; color: #aaa; }
+    .prediction-value { font-size: 48px; font-weight: 700; color: var(--neon); text-shadow: 0 0 15px var(--neon); margin: 10px 0; }
+    
+    .stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 20px; }
+    .stat-item { background: #222; padding: 10px; border-radius: 10px; border: 1px solid #333; }
+    .stat-label { font-size: 10px; color: #888; display: block; }
+    .stat-val { font-size: 16px; font-weight: bold; color: #fff; }
+
+    .history-table { width: 100%; max-width: 400px; margin-top: 20px; border-collapse: collapse; background: var(--card); border-radius: 10px; overflow: hidden; }
+    th, td { padding: 12px; text-align: center; font-size: 13px; border-bottom: 1px solid #222; }
+    th { background: #222; color: var(--neon); }
+    .win { color: #00ff88; font-weight: bold; }
+    .loss { color: #ff4444; font-weight: bold; }
+  </style>
+</head>
+<body>
+
+  <div class="status-bar">
+    <span id="liveClock">00:00:00</span>
+    <span id="currentPeriod">PERIOD: --</span>
+  </div>
+
+  <div class="main-card">
+    <div class="prediction-title">AI Trend Signal</div>
+    <div id="signal" class="prediction-value">WAITING</div>
+    
+    <div class="stats-grid">
+      <div class="stat-item">
+        <span class="stat-label">TREND TYPE</span>
+        <span id="trendType" class="stat-val">Analyzing...</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-label">WIN RATE</span>
+        <span id="winRate" class="stat-val">0%</span>
+      </div>
+    </div>
+  </div>
+
+  <table class="history-table">
+    <thead>
+      <tr>
+        <th>Period</th>
+        <th>Signal</th>
+        <th>Result</th>
+        <th>Status</th>
+      </tr>
+    </thead>
+    <tbody id="historyBody"></tbody>
+  </table>
+
+<script>
+const HISTORY_API = 'https://draw.ar-lottery01.com/WinGo/WinGo_1M/GetHistoryIssuePage.json';
+
+let logs = [];
+let wins = 0;
+let losses = 0;
+
+async function getTrendData() {
+    try {
+        const response = await fetch(HISTORY_API + '?t=' + Date.now());
+        const json = await response.json();
+        const data = json.data.list.slice(0, 20); // Last 20 rounds
+        
+        processTrends(data);
+    } catch (err) {
+        console.error("Connection lost...");
+    }
+}
+
+function processTrends(data) {
+    // Current Period logic
+    const lastPeriod = data[0].issueNumber;
+    const nextPeriod = (BigInt(lastPeriod) + 1n).toString();
+    document.getElementById('currentPeriod').innerText = "NEXT: " + nextPeriod.slice(-4);
+
+    // Trend Logic: Only Follow Trends
+    const lastResult = parseInt(data[0].number) >= 5 ? "BIG" : "SMALL";
+    const secondLast = parseInt(data[1].number) >= 5 ? "BIG" : "SMALL";
+    
+    let prediction = "";
+    let logicText = "";
+
+    if (lastResult === secondLast) {
+        prediction = lastResult; // Follow the cluster
+        logicText = "DRAGON TREND";
+    } else {
+        prediction = lastResult === "BIG" ? "SMALL" : "BIG"; // Follow the ping-pong
+        logicText = "ALTERNATING";
+    }
+
+    document.getElementById('signal').innerText = prediction;
+    document.getElementById('trendType').innerText = logicText;
+
+    // Track results
+    updateHistory(nextPeriod, prediction, data[0]);
+}
+
+function updateHistory(nextPeriod, currentPred, lastActualData) {
+    const lastActualSize = parseInt(lastActualData.number) >= 5 ? "BIG" : "SMALL";
+    const lastActualPeriod = lastActualData.issueNumber;
+
+    // Check if the previous prediction was correct
+    const pendingLog = logs.find(l => l.period === lastActualPeriod && l.status === "WAITING");
+    if (pendingLog) {
+        pendingLog.actual = lastActualSize;
+        pendingLog.status = (pendingLog.pred === lastActualSize) ? "WIN" : "LOSS";
+        if (pendingLog.status === "WIN") wins++; else losses++;
+    }
+
+    // Add new prediction if not exists
+    if (!logs.find(l => l.period === nextPeriod)) {
+        logs.unshift({ period: nextPeriod, pred: currentPred, actual: "--", status: "WAITING" });
+        if (logs.length > 10) logs.pop();
+    }
+
+    renderTable();
+}
+
+function renderTable() {
+    const tbody = document.getElementById('historyBody');
+    tbody.innerHTML = logs.map(l => `
+        <tr>
+            <td>${l.period.slice(-3)}</td>
+            <td>${l.pred}</td>
+            <td>${l.actual}</td>
+            <td class="${l.status.toLowerCase()}">${l.status}</td>
+        </tr>
+    `).join('');
+
+    const total = wins + losses;
+    const rate = total > 0 ? ((wins / total) * 100).toFixed(0) : 0;
+    document.getElementById('winRate').innerText = rate + "%";
+}
+
+setInterval(() => {
+    document.getElementById('liveClock').innerText = new Date().toLocaleTimeString();
+}, 1000);
+
+setInterval(getTrendData, 5000);
+getTrendData();
+</script>
+</body>
+</html>
